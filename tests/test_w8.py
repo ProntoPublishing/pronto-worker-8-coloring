@@ -287,6 +287,8 @@ def _make_processor(*, keys=None, files=None, image_set=None, bm=None):
     all_keys = (keys if keys is not None
                 else sorted(files) + [f"{prefix}image_set.json"])
 
+    p.airtable_client.get_default_imprint.return_value = None
+    p.airtable_client.get_imprint.return_value = None
     p.r2_client = MagicMock()
     p.r2_client.list_keys.return_value = all_keys
 
@@ -423,6 +425,33 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(result.get("status"), "Review")
         self.assertIn("W8-002", result["review_reason"])
         self.assertIn("007.png", result["review_reason"])
+
+    def test_e4_linked_flag_without_string_holds(self):
+        p = _make_processor(bm={"Book Title": "Badass Biker Babes",
+                                "Author Name": "After Dark",
+                                "Trim Size": {"name": "8.5x11"},
+                                "Imprint": ["impAD"]})
+        p.airtable_client.get_imprint.return_value = {
+            "Flag": "After Dark Coloring"}
+        result = p.process_service("svcColor")
+        self.assertEqual(result.get("status"), "Review")
+        self.assertIn("not E4-eligible", result["review_reason"])
+
+    def test_e4_eligible_flag_lands_in_manifest(self):
+        p = _make_processor(bm={"Book Title": "Badass Biker Babes",
+                                "Author Name": "After Dark",
+                                "Trim Size": {"name": "8.5x11"},
+                                "Imprint": ["impAD"]})
+        p.airtable_client.get_imprint.return_value = {
+            "Flag": "After Dark Coloring",
+            "Bowker Canonical String": "After Dark Coloring"}
+        result = p.process_service("svcColor")
+        self.assertEqual(result.get("status"), "Complete", result)
+        manifest = p.r2_client.upload_json.call_args.kwargs["data"]
+        self.assertEqual(manifest["inputs"]["imprint"]["canonical"],
+                         "After Dark Coloring")
+        self.assertEqual(manifest["layout"]["published_by"],
+                         "After Dark Coloring")
 
     def test_idempotency_noop(self):
         p = _make_processor()

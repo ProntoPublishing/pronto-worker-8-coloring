@@ -113,7 +113,9 @@ def build_interior(*, title: str, subtitle: Optional[str], author: str,
                    trim: Tuple[float, float], copyright_year: int,
                    isbn: Optional[str] = None,
                    single_sided: bool = True,
-                   test_colors_page: bool = False) -> Tuple[bytes, Dict]:
+                   test_colors_page: bool = False,
+                   imprint_display: str = IMPRINT,
+                   published_by: Optional[str] = None) -> Tuple[bytes, Dict]:
     """Render the full interior. `images` is an ORDERED list of
     (filename, raw bytes, placed_in (w,h inches)) — placement was
     computed and validated by images.fit_image; render only executes
@@ -150,12 +152,16 @@ def build_interior(*, title: str, subtitle: Optional[str], author: str,
             _center(c, W, line, SERIF_ITALIC, 13.0 * ts, y)
             y -= 17.0 * ts
     _center(c, W, author, SERIF, 14.0 * ts, H * 0.38)
-    _tracked_center(c, W, IMPRINT, SERIF, 9.5 * ts, IMPRINT_TRACKING_PT,
-                    1.0 * POINTS_PER_INCH)
+    _tracked_center(c, W, imprint_display, SERIF, 9.5 * ts,
+                    IMPRINT_TRACKING_PT, 1.0 * POINTS_PER_INCH)
     c.showPage()
     yc = 2.1 * POINTS_PER_INCH                                       # 4 (c)
     xc = 1.0 * POINTS_PER_INCH
     lines = copyright_lines(copyright_year, author, isbn)
+    if published_by:
+        # E4: publisher flag line ahead of the machine's credit (the
+        # Pronto credit line never changes, governance §7).
+        lines.insert(len(lines) - 3, f"Published by {published_by}")
     c.setFont(SERIF, 9.0 * ts)
     gaps_after = {0 if not isbn else 1, len(lines) - 2}
     for i, line in enumerate(lines):
@@ -215,6 +221,8 @@ def build_interior(*, title: str, subtitle: Optional[str], author: str,
         "image_count": len(images),
         **acct,
         "type_scale": ts,
+        "imprint_display": imprint_display,
+        "published_by": published_by,
         "fonts": [SERIF, SERIF_MEDIUM, SERIF_ITALIC],
     }
     return buf.getvalue(), params

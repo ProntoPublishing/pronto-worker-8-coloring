@@ -45,6 +45,7 @@ from pypdf import PdfReader
 
 import geometry
 from images import ImageVerdict, validate_image
+from imprint import ImprintNotEligibleError, resolve_imprint
 from manifest import build_coloring_manifest
 from render import build_interior
 from lib.airtable_client import AirtableClient
@@ -56,7 +57,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-WORKER_VERSION = "8.0.1-a1"
+WORKER_VERSION = "8.1.0-a1"
 
 IMAGE_EXTS = (".png", ".tif", ".tiff", ".jpg", ".jpeg")
 IMAGE_SET_FILENAME = "image_set.json"
@@ -177,6 +178,16 @@ class ColoringProcessor:
         single_sided = layout != "Double-sided"
         isbn = (bm.get("ISBN") or "").strip() or None
 
+        # --- E4 imprint resolution (Manus Amendment 2 gate) ---
+        try:
+            imprint = resolve_imprint(bm, self.airtable_client)
+        except ImprintNotEligibleError as e:
+            raise ReviewHold("", str(e))
+        legacy = imprint["source"].startswith("legacy")
+        verdicts_meta.append({"check": "imprint", "ok": True,
+                              "detail": f"{imprint['flag']} "
+                                        f"({imprint['source']})"})
+
         # --- Image set (W8-001 on the container; ordering by filename) ---
         submission_id = (project or {}).get("Intake Submission ID")
         if not submission_id:
@@ -288,7 +299,9 @@ class ColoringProcessor:
             title=title, subtitle=subtitle, author=author, images=embeds,
             trim=trim, copyright_year=datetime.now(timezone.utc).year,
             isbn=isbn, single_sided=single_sided,
-            test_colors_page=test_colors)
+            test_colors_page=test_colors,
+            imprint_display=imprint["canonical"].upper(),
+            published_by=None if legacy else imprint["canonical"])
         reader = PdfReader(io.BytesIO(pdf_bytes))
         n = len(reader.pages)
         if n != total:
@@ -313,7 +326,8 @@ class ColoringProcessor:
             inputs={"source": "Book Metadata (no manuscript) + R2 image set",
                     "image_prefix": prefix, "title": title,
                     "subtitle": subtitle, "author": author,
-                    "trim": list(trim), "layout": layout, "isbn": isbn},
+                    "trim": list(trim), "layout": layout, "isbn": isbn,
+                    "imprint": imprint},
             verdicts=verdicts, params=params, validation=verdicts_meta,
             warnings=warnings, warranty=warranty_state,
             interior_sha256=sha)
