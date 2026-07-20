@@ -131,6 +131,17 @@ class AirtableClient:
             logger.error(f"Failed to get book metadata {metadata_id}: {e}")
             return None
 
+    # --- Zip-intake addition (2026-07-19): Manuscripts reader --------------
+    def get_manuscript(self, manuscript_id: str) -> Optional[Dict[str, Any]]:
+        """One Manuscripts row by record id (W8 §2b reads the engine's
+        'Image Set - ' row for the warranty attestation)."""
+        try:
+            t = self.api.table(self.base_id, 'Manuscripts')
+            return t.get(manuscript_id)['fields']
+        except Exception as e:
+            logger.error(f"Failed to get manuscript {manuscript_id}: {e}")
+            return None
+
     # --- E4 additions (2026-07-19): Imprints table readers -----------------
     def get_imprint(self, imprint_id: str) -> Optional[Dict[str, Any]]:
         """One Imprints row by record id (E4)."""

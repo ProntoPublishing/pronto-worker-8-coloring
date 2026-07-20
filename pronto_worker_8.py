@@ -15,6 +15,10 @@ R7 postures:
   stock, warranty missing or non-canonical wording) -> hold
 - W8-004 page count outside KDP 24-828 TOTAL -> hold (both numbers)
 - W8-005 rendered page size/count self-check -> FAIL
+- W8-006 zip-intake holds (§2b, chain-completion 2026-07-19): bad zip,
+  no images inside, duplicate basenames, missing warranty attestation
+  (hold, never synthesize-empty), submission without a .zip answer.
+  TALLY_API_KEY missing / Tally API unreachable -> FAIL (config).
 - metadata incomplete (Title/Author) -> hold; unsupported trim -> hold
 
 Image-set convention (front-door runbook): R2 prefix
@@ -44,6 +48,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 import geometry
+import zip_intake
 from images import ImageVerdict, validate_image
 from imprint import ImprintNotEligibleError, resolve_imprint
 from manifest import build_coloring_manifest
@@ -57,7 +62,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-WORKER_VERSION = "8.1.0-a1"
+WORKER_VERSION = "8.2.0-a1"
 
 IMAGE_EXTS = (".png", ".tif", ".tiff", ".jpg", ".jpeg")
 IMAGE_SET_FILENAME = "image_set.json"
@@ -195,10 +200,24 @@ class ColoringProcessor:
                 "project has no Intake Submission ID — the image-set "
                 "prefix cannot be derived (W8-001)")
         prefix = f"projects/{submission_id}/images/"
-        keys = self.r2_client.list_keys(prefix)
+        set_key = f"{prefix}{IMAGE_SET_FILENAME}"
+        keys = list(self.r2_client.list_keys(prefix))
+
+        # --- Zip intake (§2b, chain-completion order): only when NO
+        # pre-staged image_set.json exists — the runbook's manual road
+        # stays byte-identical (the Queen may still walk it). ---
+        if set_key not in keys:
+            staged = self._zip_intake(project, submission_id, prefix)
+            if staged:
+                keys = list(self.r2_client.list_keys(prefix))
+                verdicts_meta.append(
+                    {"check": "zip_intake", "ok": True,
+                     "detail": f"zip fetched via Tally API and unpacked "
+                               f"to {prefix} ({staged} images; page "
+                               f"order = filename sort)"})
+
         image_keys = [k for k in keys
                       if k.lower().endswith(IMAGE_EXTS)]
-        set_key = f"{prefix}{IMAGE_SET_FILENAME}"
         if not image_keys:
             raise HardFailError(f"no images under {prefix} (W8-001)")
         try:
@@ -374,6 +393,59 @@ class ColoringProcessor:
                 "images": len(verdicts), "total_pages": total,
                 "ai_declaration": ai["kdp_ai_content_declaration_required"],
                 "duration_seconds": duration}
+
+    # ------------------------------------------------------------------
+    # Zip intake (§2b)
+    # ------------------------------------------------------------------
+
+    def _zip_intake(self, project, submission_id, prefix):
+        """Fetch the coloring zip via the Tally API, unpack it to the
+        runbook prefix, synthesize image_set.json. Returns the image
+        count on success, 0 when the project carries no image-set row
+        (the pre-existing W8-001 posture then applies). Every Manus
+        rule still runs downstream on the unpacked set."""
+        row = None
+        for mid in (project or {}).get("Manuscripts", []):
+            rec = self.airtable_client.get_manuscript(mid)
+            if rec and str(rec.get("Manuscript Name", "")).startswith("Image Set - "):
+                row = rec
+                break
+        if row is None:
+            return 0
+
+        try:
+            attestation = zip_intake.parse_attestation(row.get("Notes"))
+            # Attachment-first (durable, no credentials): the engine
+            # attaches the customer's zip to the Image Set row when the
+            # meta2 mapping is live. The Tally API is the FALLBACK —
+            # the 2026-07-19 creds-doc TALLY_API_KEY is dead (403),
+            # ledgered; a fresh key on the Railway service revives it.
+            zip_url = None
+            attachments = row.get("Manuscript File") or []
+            if attachments and isinstance(attachments, list):
+                zip_url = (attachments[0] or {}).get("url")
+            if not zip_url:
+                api_key = os.getenv("TALLY_API_KEY", "")
+                form_id = os.getenv("TALLY_FORM_ID", "D4Pa8X")
+                zip_url = zip_intake.fetch_submission_zip_url(
+                    submission_id, api_key, form_id=form_id)
+            zip_bytes = zip_intake.download_zip(zip_url)
+            entries = zip_intake.unpack_zip(zip_bytes)
+        except zip_intake.ZipIntakeHold as e:
+            raise ReviewHold("W8-006", str(e))
+        except zip_intake.ZipIntakeError as e:
+            raise HardFailError(f"zip intake: {e}")
+
+        image_set = zip_intake.synthesize_image_set(
+            entries, attestation, WARRANTY_TEXT_V1)
+        for base, data in entries:
+            self.r2_client.upload_file_bytes(
+                object_key=f"{prefix}{base}", data=data,
+                content_type=zip_intake.content_type_for(base))
+        self.r2_client.upload_json(
+            object_key=f"{prefix}{IMAGE_SET_FILENAME}", data=image_set)
+        logger.info(f"Zip intake staged {len(entries)} images at {prefix}")
+        return len(entries)
 
     # ------------------------------------------------------------------
     # Helpers
