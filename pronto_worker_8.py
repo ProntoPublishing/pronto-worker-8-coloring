@@ -48,6 +48,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 import geometry
+import qa
 import zip_intake
 from images import ImageVerdict, validate_image
 from imprint import ImprintNotEligibleError, resolve_imprint
@@ -62,7 +63,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-WORKER_VERSION = "8.2.0-a1"
+WORKER_VERSION = "8.3.0-a1"
 
 IMAGE_EXTS = (".png", ".tif", ".tiff", ".jpg", ".jpeg")
 IMAGE_SET_FILENAME = "image_set.json"
@@ -362,6 +363,19 @@ class ColoringProcessor:
         except Exception as e:
             raise HardFailError(f"artifact write failure: {e}")
 
+        # --- QA review (QA_Reviewer v0) — validates the produced
+        # artifact; report-only unless QA_GATING_ENABLED (soak §8) ---
+        qa_config = qa.QAConfig.from_env()
+        qa_result = qa.review(
+            artifact=pdf_bytes,
+            spec=qa.QASpec(
+                artifact_type="Interior PDF", trim=trim, page_count=total,
+                inside_margin_in=(geometry.gutter_for_total(total)
+                                  + geometry.INSIDE_COMFORT_PAD_IN),
+                r2_key=pdf_key),
+            r2=self.r2_client, config=qa_config)
+        qa_blocked = qa_result.should_block(qa_config)
+
         duration = (datetime.now(timezone.utc) - started_at).total_seconds()
         ai = m["ai_content_declaration"]
         notes = {
@@ -376,23 +390,32 @@ class ColoringProcessor:
         }
         if warnings:
             notes["warnings"] = warnings
-        self.airtable_client.update_service(service_id, {
-            "Status": "Complete",
+        status = "Review" if qa_blocked else "Complete"
+        fields = {
+            "Status": status,
             "Finished At": datetime.now(timezone.utc).isoformat(),
             "Artifact URL": pdf_up["public_url"],
             "Artifact Key": pdf_key,
             "Artifact Type": "Interior PDF",
             "Interior Page Count": total,
             "Operator Notes": f"Coloring build: {json.dumps(notes, indent=2)}",
-        }, typecast=True)
+        }
+        fields.update(qa_result.airtable_fields(qa_config))
+        if qa_blocked:
+            fields.update(qa_result.blocked_fields())
+        self.airtable_client.update_service(service_id, fields,
+                                            typecast=True)
 
-        logger.info("Done: Complete")
+        logger.info(f"Done: {status} (qa: "
+                    f"{'pass' if qa_result.passed else 'fail'}, "
+                    f"{qa_config.mode})")
         return {"success": True, "service_id": service_id,
-                "status": "Complete", "interior_url": pdf_up["public_url"],
+                "status": status, "interior_url": pdf_up["public_url"],
                 "manifest_url": manifest_up["public_url"],
                 "images": len(verdicts), "total_pages": total,
                 "ai_declaration": ai["kdp_ai_content_declaration_required"],
-                "duration_seconds": duration}
+                "duration_seconds": duration,
+                "qa_passed": qa_result.passed}
 
     # ------------------------------------------------------------------
     # Zip intake (§2b)
