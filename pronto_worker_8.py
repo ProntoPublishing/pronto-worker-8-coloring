@@ -63,7 +63,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-WORKER_VERSION = "8.3.0-a1"
+WORKER_VERSION = "8.4.0-a1"
 
 IMAGE_EXTS = (".png", ".tif", ".tiff", ".jpg", ".jpeg")
 IMAGE_SET_FILENAME = "image_set.json"

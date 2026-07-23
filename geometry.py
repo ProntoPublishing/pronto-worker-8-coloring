@@ -18,18 +18,14 @@ from typing import Dict, Tuple
 
 POINTS_PER_INCH = 72.0
 
-# E2-aligned trim table (three spellings each, coloring subset).
-ACCEPTED_TRIM_LITERALS: Dict[str, Tuple[float, float]] = {
-    '8.5x11': (8.5, 11.0),
-    '8.5" x 11"': (8.5, 11.0),
-    '8.5" × 11"': (8.5, 11.0),
-    '8x10': (8.0, 10.0),
-    '8" x 10"': (8.0, 10.0),
-    '8" × 10"': (8.0, 10.0),
-    '6x9': (6.0, 9.0),
-    '6" x 9"': (6.0, 9.0),
-    '6" × 9"': (6.0, 9.0),
-}
+# Trim table — Trims v0 (2026-07-23): sourced from the vendored
+# trims.py registry (COLORING_TRIMS — the same curated three sizes,
+# now with the fleet-unified four spelling families; the trade sizes
+# stay OUT of the coloring lane, a product decision not a parse
+# capability).
+from trims import COLORING_TRIMS as _COLORING_TRIMS
+
+ACCEPTED_TRIM_LITERALS: Dict[str, Tuple[float, float]] = dict(_COLORING_TRIMS)
 
 # Front matter (§5): half-title recto, blank verso, title recto,
 # (c) verso — the W7 pin. The optional "test your colors" page adds a
