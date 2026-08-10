@@ -44,5 +44,21 @@ class TestClaimClearsStaleState(unittest.TestCase):
         self.assertIn("Started At", f)
 
 
+class TestVoidIsTerminal(unittest.TestCase):
+    """Void joins the terminal set (sanctioned 2026-08-10): a closed line
+    with a money disposition recorded must not be resurrected by an
+    operator POST. Pollers never reach here (they poll Status=Paid)."""
+
+    def test_void_service_is_a_noop(self):
+        p = ColoringProcessor.__new__(ColoringProcessor)
+        out = p.check_idempotency({"Status": "Void"}, "svcTest")
+        self.assertIsNotNone(out, "Void must be terminal, not fall through")
+        self.assertEqual(out["status"], "voided")
+
+    def test_paid_still_falls_through_to_processing(self):
+        p = ColoringProcessor.__new__(ColoringProcessor)
+        self.assertIsNone(p.check_idempotency({"Status": "Paid"}, "svcTest"))
+
+
 if __name__ == "__main__":
     unittest.main()

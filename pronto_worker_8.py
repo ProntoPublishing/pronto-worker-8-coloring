@@ -63,7 +63,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-WORKER_VERSION = "8.5.1-a1"
+WORKER_VERSION = "8.5.2-a1"
 
 IMAGE_EXTS = (".png", ".tif", ".tiff", ".jpg", ".jpeg")
 IMAGE_SET_FILENAME = "image_set.json"
@@ -122,6 +122,15 @@ class ColoringProcessor:
         if status == 'Review':
             return {'status': 'in_review',
                     'message': 'Service is held for human review',
+                    'service_id': service_id}
+        # Void is terminal (sanctioned 2026-08-10). A voided line has been
+        # closed out with a money disposition recorded; re-running it would
+        # resurrect work the house has already settled. Pollers never reach
+        # here (they poll Status=Paid), so this guards the operator POST.
+        if status == 'Void':
+            return {'status': 'voided',
+                    'message': 'Service was voided; a closed line is not '
+                               'reprocessed',
                     'service_id': service_id}
         return None
 
